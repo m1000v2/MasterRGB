@@ -49,3 +49,19 @@ Ver `docs/EFEITOS-PLANO.md` para o desenho completo.
   quatro "ENE DRAM").
 - Instância única, para duas cópias abertas não brigarem pelo driver.
 - Abrir direto no último dispositivo usado, opcionalmente.
+- **Screen sampling / amostragem de tela**: efeito que espelha em tempo real as cores
+  do monitor (Desktop Duplication API no Windows) nos LEDs dos dispositivos. Não existe
+  hoje no MasterRGB; seria um novo efeito de captura de tela.
+- **EVGA GeForce RTX 3070 XC3**: modelo do usuário. No detector já há XC3 Gaming,
+  XC3 Ultra, XC3 Ultra LHR e XC3 Ultra Gaming (via I2C SMBus, 0x2D). Verificar se o
+  sub-device ID exato da placa "XC3" simples está coberto; se não, adicionar linha em
+  `EVGAAmpereGPUControllerDetect.cpp`.
+
+## Redesign da tela Inicial (ideia do usuário)
+
+- Dividir a tela Inicial em dois lados: à esquerda botões de efeitos pré-programados
+  (ciclo de cores, estático, flash, etc.) e ao lado o seletor de cor.
+- Manter na aba Dispositivos a personalização por dispositivo com efeitos separados
+  para cada um e personalização de perfis.
+- Deixar a tela mais amigável e profissional (substituir o layout atual de perfil +
+  lista de dispositivos com cards "Ajustar").
