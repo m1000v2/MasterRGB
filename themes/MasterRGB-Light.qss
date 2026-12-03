@@ -76,3 +76,33 @@ QLabel#MasterRGBInfoVal a { color: #6846D8; text-decoration: none; }
 QLabel#MasterRGBInfoVal a:hover { text-decoration: underline; }
 QWidget#MasterRGBSupportContainer { background-color: transparent; }
 QScrollArea#MasterRGBSupportScroll { background: transparent; border: none; }
+
+/* 0.4.6 home effects & color panel */
+QPushButton#MasterRGBEffectButton {
+    background-color: #F0F3F8;
+    border: 1px solid #CFD6E3;
+    border-radius: 8px;
+    color: #202938;
+    font-weight: 600;
+    padding: 6px 12px;
+}
+QPushButton#MasterRGBEffectButton:hover {
+    background-color: #E7E0FF;
+    border-color: #927AFF;
+}
+QPushButton#MasterRGBEffectButton:checked {
+    background-color: #6846D8;
+    border: 1px solid #927AFF;
+    color: #FFFFFF;
+}
+QPushButton#MasterRGBHomeApplyAll {
+    background-color: #6846D8;
+    border: 1px solid #927AFF;
+    border-radius: 8px;
+    color: #FFFFFF;
+    font-weight: 700;
+    padding: 8px 14px;
+}
+QPushButton#MasterRGBHomeApplyAll:hover { background-color: #795BE8; }
+QLabel#MasterRGBColorHex { color: #202938; font-size: 11pt; font-weight: 700; }
+QLabel#MasterRGBHomeEffectStatus { color: #6846D8; font-size: 9pt; }

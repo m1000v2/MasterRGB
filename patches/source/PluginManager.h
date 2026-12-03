@@ -36,6 +36,7 @@ struct OpenRGBPluginEntry
     bool                        enabled;
     bool                        incompatible;
     bool                        is_system;
+    bool                        faulty;
     int                         api_version;
 };
 

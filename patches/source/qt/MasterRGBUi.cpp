@@ -37,6 +37,10 @@
 #include <QSizePolicy>
 #include <QProgressBar>
 #include <QSysInfo>
+#include <QColorDialog>
+#include <QButtonGroup>
+#include <QColor>
+#include <algorithm>
 
 #include "MasterRGBUi.h"
 #include "MasterRGBTheme.h"
@@ -45,6 +49,7 @@
 #include "TabLabel.h"
 #include "OpenRGBFont.h"
 #include "ResourceManager.h"
+#include "RGBController.h"
 
 #define MASTERRGB_DEFAULT_REPO "m1000v2/MasterRGB"
 
@@ -519,10 +524,201 @@ namespace
         }
     }
 
+    int FindMatchingModeIndex(RGBController* ctrl, const QStringList& keywords)
+    {
+        if(ctrl == nullptr)
+        {
+            return -1;
+        }
+
+        for(const QString& keyword : keywords)
+        {
+            for(unsigned int i = 0; i < ctrl->modes.size(); i++)
+            {
+                const QString modeName = QString::fromStdString(ctrl->modes[i].name).trimmed();
+                if(modeName.compare(keyword, Qt::CaseInsensitive) == 0)
+                {
+                    return static_cast<int>(i);
+                }
+            }
+        }
+
+        for(const QString& keyword : keywords)
+        {
+            for(unsigned int i = 0; i < ctrl->modes.size(); i++)
+            {
+                const QString modeName = QString::fromStdString(ctrl->modes[i].name).trimmed();
+                if(modeName.contains(keyword, Qt::CaseInsensitive))
+                {
+                    return static_cast<int>(i);
+                }
+            }
+        }
+
+        return -1;
+    }
+
+    QStringList EffectKeywords(const QString& effectKey)
+    {
+        if(effectKey == "static")
+        {
+            return { "Static", "Direct" };
+        }
+        if(effectKey == "cycle")
+        {
+            return { "Spectrum Cycle", "Color Cycle", "Spectrum", "Cycle" };
+        }
+        if(effectKey == "rainbow")
+        {
+            return { "Rainbow Wave", "Rainbow", "Wave" };
+        }
+        if(effectKey == "breathing")
+        {
+            return { "Breathing", "Breathe", "Pulse" };
+        }
+        if(effectKey == "flash")
+        {
+            return { "Flashing", "Flash", "Strobe", "Blink" };
+        }
+        if(effectKey == "off")
+        {
+            return { "Off" };
+        }
+        return { "Static", "Direct" };
+    }
+
+    void ApplyColorToControllerMode(RGBController* ctrl, int modeIdx, const QColor& color)
+    {
+        if(ctrl == nullptr || modeIdx < 0 || static_cast<size_t>(modeIdx) >= ctrl->modes.size())
+        {
+            return;
+        }
+
+        const RGBColor rgb = ToRGBColor(color.red(), color.green(), color.blue());
+        ctrl->SetMode(modeIdx);
+
+        mode& activeMode = ctrl->modes[modeIdx];
+        const bool hasModeColor = (activeMode.flags & MODE_FLAG_HAS_MODE_SPECIFIC_COLOR) != 0;
+        const bool hasPerLed    = (activeMode.flags & MODE_FLAG_HAS_PER_LED_COLOR) != 0;
+
+        if(hasModeColor && (!hasPerLed || activeMode.color_mode == MODE_COLORS_MODE_SPECIFIC))
+        {
+            activeMode.color_mode = MODE_COLORS_MODE_SPECIFIC;
+            const size_t minColors = std::max<size_t>(1, activeMode.colors_min);
+            if(activeMode.colors.size() < minColors)
+            {
+                activeMode.colors.resize(minColors, rgb);
+            }
+            for(size_t i = 0; i < activeMode.colors.size(); i++)
+            {
+                activeMode.colors[i] = rgb;
+            }
+            ctrl->UpdateMode();
+        }
+        else if(hasPerLed)
+        {
+            activeMode.color_mode = MODE_COLORS_PER_LED;
+            ctrl->UpdateMode();
+            ctrl->SetAllLEDs(rgb);
+            ctrl->UpdateLEDs();
+        }
+        else
+        {
+            ctrl->UpdateMode();
+        }
+    }
+
+    QString ApplyGlobalEffect(const QString& effectKey, const QString& effectLabel, const QColor& color)
+    {
+        std::vector<RGBController*> controllers = ResourceManager::get()->GetRGBControllers();
+        if(controllers.empty())
+        {
+            return "Nenhum dispositivo detectado para aplicar o efeito.";
+        }
+
+        const QStringList keywords = EffectKeywords(effectKey);
+        int applied = 0;
+        int skipped = 0;
+
+        for(RGBController* ctrl : controllers)
+        {
+            if(ctrl == nullptr)
+            {
+                continue;
+            }
+
+            int modeIdx = FindMatchingModeIndex(ctrl, keywords);
+            QColor applyColor = color;
+
+            if(modeIdx < 0 && effectKey == "off")
+            {
+                modeIdx = FindMatchingModeIndex(ctrl, { "Static", "Direct" });
+                applyColor = QColor(0, 0, 0);
+            }
+
+            if(modeIdx >= 0)
+            {
+                ApplyColorToControllerMode(ctrl, modeIdx, (effectKey == "off") ? QColor(0, 0, 0) : applyColor);
+                applied++;
+            }
+            else if(effectKey == "off")
+            {
+                ctrl->SetAllLEDs(0);
+                ctrl->UpdateLEDs();
+                applied++;
+            }
+            else
+            {
+                skipped++;
+            }
+        }
+
+        if(applied == 0)
+        {
+            return QString("Nenhum dispositivo suporta o efeito <b>%1</b>.").arg(effectLabel.toHtmlEscaped());
+        }
+
+        if(skipped > 0)
+        {
+            return QString("Efeito <b>%1</b> aplicado em %2 dispositivo(s) (%3 sem suporte a esse modo).")
+                .arg(effectLabel.toHtmlEscaped())
+                .arg(applied)
+                .arg(skipped);
+        }
+
+        return QString("Efeito <b>%1</b> aplicado em %2 dispositivo(s).")
+            .arg(effectLabel.toHtmlEscaped())
+            .arg(applied);
+    }
+
+    void UpdateColorPreview(QLabel* swatch, QLabel* hexLabel, const QColor& color)
+    {
+        if(swatch)
+        {
+            swatch->setStyleSheet(QString("background-color: %1; border: 2px solid #927AFF; border-radius: 8px;").arg(color.name()));
+        }
+        if(hexLabel)
+        {
+            hexLabel->setText(color.name().toUpper());
+        }
+    }
+
     QWidget* CreateHomePage(QMainWindow* window, QTabWidget* mainTabs, QTabWidget* deviceTabs)
     {
-        QWidget* home = new QWidget(mainTabs);
-        home->setObjectName("MasterRGBHomePage");
+        QWidget* page = new QWidget(mainTabs);
+        page->setObjectName("MasterRGBHomePage");
+
+        QVBoxLayout* pageLayout = new QVBoxLayout(page);
+        pageLayout->setContentsMargins(0, 0, 0, 0);
+
+        QScrollArea* scroll = new QScrollArea(page);
+        scroll->setObjectName("MasterRGBHomeScroll");
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setStyleSheet("QScrollArea#MasterRGBHomeScroll { background: transparent; border: none; } QWidget#MasterRGBHomeContainer { background: transparent; }");
+
+        QWidget* home = new QWidget(scroll);
+        home->setObjectName("MasterRGBHomeContainer");
 
         QVBoxLayout* layout = new QVBoxLayout(home);
         layout->setContentsMargins(28, 22, 28, 22);
@@ -532,8 +728,8 @@ namespace
         title->setObjectName("MasterRGBHomeTitle");
 
         QLabel* description = new QLabel(
-            "Seu painel de iluminação. Aplique um perfil salvo, veja o que foi detectado no "
-            "computador e abra os controles de cada dispositivo.", home);
+            "Controle rápido para todos os dispositivos. Escolha um efeito pré-programado e a cor "
+            "ao lado, ou abra a aba Dispositivos para personalizar cada componente.", home);
         description->setObjectName("MasterRGBHomeDescription");
         description->setWordWrap(true);
 
@@ -541,23 +737,195 @@ namespace
         layout->addWidget(description);
 
         /*-------------------------------------------------*\
-        | Profile panel: the dashboard acts on the engine,  |
-        | not just as a shortcut for the side tabs.         |
+        | Top split: pre-programmed effects on the left,    |
+        | color picker & quick swatches on the right.       |
+        \*-------------------------------------------------*/
+        QHBoxLayout* controlsSplit = new QHBoxLayout();
+        controlsSplit->setSpacing(14);
+
+        QFrame* effectsPanel = new QFrame(home);
+        effectsPanel->setObjectName("MasterRGBPanel");
+        QVBoxLayout* effectsLayout = new QVBoxLayout(effectsPanel);
+        effectsLayout->setContentsMargins(18, 16, 18, 16);
+        effectsLayout->setSpacing(10);
+
+        QLabel* effectsTitle = new QLabel("Efeitos pré-programados", effectsPanel);
+        effectsTitle->setObjectName("MasterRGBPanelTitle");
+
+        QLabel* effectsHint = new QLabel(
+            "Aplica o efeito escolhido em todos os dispositivos compatíveis.", effectsPanel);
+        effectsHint->setObjectName("MasterRGBPanelHint");
+        effectsHint->setWordWrap(true);
+
+        QGridLayout* effectGrid = new QGridLayout();
+        effectGrid->setHorizontalSpacing(10);
+        effectGrid->setVerticalSpacing(10);
+
+        struct EffectDef { const char* key; const char* label; };
+        const EffectDef effectDefs[] = {
+            { "static",    "Estático" },
+            { "cycle",     "Ciclo de cores" },
+            { "rainbow",   "Arco-íris" },
+            { "breathing", "Respiração" },
+            { "flash",     "Flash" },
+            { "off",       "Desligar LEDs" }
+        };
+
+        QButtonGroup* effectGroup = new QButtonGroup(effectsPanel);
+        effectGroup->setExclusive(true);
+
+        QLabel* effectStatus = new QLabel(effectsPanel);
+        effectStatus->setObjectName("MasterRGBHomeEffectStatus");
+        effectStatus->setWordWrap(true);
+
+        QColor* selectedColor = new QColor(0x70, 0x48, 0xE8);
+        QString* selectedEffectKey = new QString("static");
+        QString* selectedEffectLabel = new QString("Estático");
+
+        for(int i = 0; i < 6; i++)
+        {
+            QPushButton* btn = new QPushButton(effectDefs[i].label, effectsPanel);
+            btn->setObjectName("MasterRGBEffectButton");
+            btn->setCheckable(true);
+            btn->setCursor(Qt::PointingHandCursor);
+            btn->setMinimumHeight(38);
+            if(i == 0)
+            {
+                btn->setChecked(true);
+            }
+            effectGroup->addButton(btn, i);
+            effectGrid->addWidget(btn, i / 2, i % 2);
+
+            const QString key = QString::fromUtf8(effectDefs[i].key);
+            const QString label = QString::fromUtf8(effectDefs[i].label);
+
+            QObject::connect(btn, &QPushButton::clicked, effectsPanel, [key, label, selectedColor, selectedEffectKey, selectedEffectLabel, effectStatus]()
+            {
+                *selectedEffectKey = key;
+                *selectedEffectLabel = label;
+                effectStatus->setText(ApplyGlobalEffect(key, label, *selectedColor));
+            });
+        }
+
+        effectsLayout->addWidget(effectsTitle);
+        effectsLayout->addWidget(effectsHint);
+        effectsLayout->addLayout(effectGrid);
+        effectsLayout->addStretch(1);
+        effectsLayout->addWidget(effectStatus);
+
+        /*-------------------------------------------------*\
+        | Right panel: color selector + preset swatches.    |
+        \*-------------------------------------------------*/
+        QFrame* colorPanel = new QFrame(home);
+        colorPanel->setObjectName("MasterRGBPanel");
+        QVBoxLayout* colorLayout = new QVBoxLayout(colorPanel);
+        colorLayout->setContentsMargins(18, 16, 18, 16);
+        colorLayout->setSpacing(10);
+
+        QLabel* colorTitle = new QLabel("Cor principal", colorPanel);
+        colorTitle->setObjectName("MasterRGBPanelTitle");
+
+        QLabel* colorHint = new QLabel(
+            "Escolha uma cor rápida ou abra o seletor completo.", colorPanel);
+        colorHint->setObjectName("MasterRGBPanelHint");
+        colorHint->setWordWrap(true);
+
+        QHBoxLayout* previewRow = new QHBoxLayout();
+        previewRow->setSpacing(10);
+
+        QLabel* colorSwatch = new QLabel(colorPanel);
+        colorSwatch->setObjectName("MasterRGBColorSwatch");
+        colorSwatch->setFixedSize(42, 42);
+
+        QLabel* colorHex = new QLabel(colorPanel);
+        colorHex->setObjectName("MasterRGBColorHex");
+
+        QPushButton* pickColorBtn = new QPushButton("Escolher cor...", colorPanel);
+        pickColorBtn->setObjectName("MasterRGBPickColorButton");
+        pickColorBtn->setCursor(Qt::PointingHandCursor);
+        pickColorBtn->setMinimumHeight(34);
+
+        previewRow->addWidget(colorSwatch);
+        previewRow->addWidget(colorHex);
+        previewRow->addStretch(1);
+        previewRow->addWidget(pickColorBtn);
+
+        UpdateColorPreview(colorSwatch, colorHex, *selectedColor);
+
+        QHBoxLayout* swatchRow = new QHBoxLayout();
+        swatchRow->setSpacing(8);
+        const QList<QColor> presets = {
+            QColor("#FFFFFF"), QColor("#FF3B30"), QColor("#FF9500"),
+            QColor("#FFCC00"), QColor("#34C759"), QColor("#00C7BE"),
+            QColor("#007AFF"), QColor("#7048E8"), QColor("#FF2D55")
+        };
+
+        for(const QColor& preset : presets)
+        {
+            QPushButton* sw = new QPushButton(colorPanel);
+            sw->setFixedSize(26, 26);
+            sw->setCursor(Qt::PointingHandCursor);
+            sw->setToolTip(preset.name().toUpper());
+            sw->setStyleSheet(QString("QPushButton { background-color: %1; border: 1px solid #4A5568; border-radius: 6px; } QPushButton:hover { border: 2px solid #FFFFFF; }").arg(preset.name()));
+            swatchRow->addWidget(sw);
+
+            QObject::connect(sw, &QPushButton::clicked, colorPanel, [preset, colorSwatch, colorHex, selectedColor, selectedEffectKey, selectedEffectLabel, effectStatus]()
+            {
+                *selectedColor = preset;
+                UpdateColorPreview(colorSwatch, colorHex, preset);
+                effectStatus->setText(ApplyGlobalEffect(*selectedEffectKey, *selectedEffectLabel, preset));
+            });
+        }
+        swatchRow->addStretch(1);
+
+        QPushButton* applyAllBtn = new QPushButton("Aplicar em todos os dispositivos", colorPanel);
+        applyAllBtn->setObjectName("MasterRGBHomeApplyAll");
+        applyAllBtn->setCursor(Qt::PointingHandCursor);
+        applyAllBtn->setMinimumHeight(36);
+
+        QObject::connect(pickColorBtn, &QPushButton::clicked, colorPanel, [window, colorSwatch, colorHex, selectedColor, selectedEffectKey, selectedEffectLabel, effectStatus]()
+        {
+            const QColor chosen = QColorDialog::getColor(*selectedColor, window, "Escolher cor dos dispositivos");
+            if(!chosen.isValid())
+            {
+                return;
+            }
+            *selectedColor = chosen;
+            UpdateColorPreview(colorSwatch, colorHex, chosen);
+            effectStatus->setText(ApplyGlobalEffect(*selectedEffectKey, *selectedEffectLabel, chosen));
+        });
+
+        QObject::connect(applyAllBtn, &QPushButton::clicked, colorPanel, [selectedColor, selectedEffectKey, selectedEffectLabel, effectStatus]()
+        {
+            effectStatus->setText(ApplyGlobalEffect(*selectedEffectKey, *selectedEffectLabel, *selectedColor));
+        });
+
+        colorLayout->addWidget(colorTitle);
+        colorLayout->addWidget(colorHint);
+        colorLayout->addLayout(previewRow);
+        colorLayout->addLayout(swatchRow);
+        colorLayout->addStretch(1);
+        colorLayout->addWidget(applyAllBtn);
+
+        controlsSplit->addWidget(effectsPanel, 3);
+        controlsSplit->addWidget(colorPanel, 2);
+        layout->addLayout(controlsSplit);
+
+        /*-------------------------------------------------*\
+        | Profile panel: quick apply of saved profiles.     |
         \*-------------------------------------------------*/
         QFrame* profilePanel = new QFrame(home);
         profilePanel->setObjectName("MasterRGBPanel");
 
         QVBoxLayout* profileLayout = new QVBoxLayout(profilePanel);
-        profileLayout->setContentsMargins(18, 16, 18, 16);
+        profileLayout->setContentsMargins(18, 14, 18, 14);
         profileLayout->setSpacing(8);
 
-        QLabel* profileTitle = new QLabel("Perfil de iluminação", profilePanel);
+        QLabel* profileTitle = new QLabel("Perfis salvos", profilePanel);
         profileTitle->setObjectName("MasterRGBPanelTitle");
 
-        QLabel* profileHint = new QLabel(
-            "Escolha um perfil salvo e aplique sem sair desta tela.", profilePanel);
-        profileHint->setObjectName("MasterRGBPanelHint");
-        profileHint->setWordWrap(true);
+        QHBoxLayout* profileRow = new QHBoxLayout();
+        profileRow->setSpacing(10);
 
         QComboBox* profileCombo = new QComboBox(profilePanel);
         profileCombo->setObjectName("MasterRGBHomeProfile");
@@ -570,19 +938,15 @@ namespace
         applyButton->setMinimumHeight(34);
         applyButton->setMinimumWidth(150);
 
-        QHBoxLayout* applyRow = new QHBoxLayout();
-        applyRow->setSpacing(10);
-        applyRow->addStretch(1);
-        applyRow->addWidget(applyButton);
+        profileRow->addWidget(profileCombo, 1);
+        profileRow->addWidget(applyButton);
 
         QLabel* profileStatus = new QLabel(profilePanel);
         profileStatus->setObjectName("MasterRGBHomeProfileStatus");
         profileStatus->setWordWrap(true);
 
         profileLayout->addWidget(profileTitle);
-        profileLayout->addWidget(profileHint);
-        profileLayout->addWidget(profileCombo);
-        profileLayout->addLayout(applyRow);
+        profileLayout->addLayout(profileRow);
         profileLayout->addWidget(profileStatus);
 
         layout->addWidget(profilePanel);
@@ -677,9 +1041,9 @@ namespace
         | Profiles load after the dialog is built, so the   |
         | list is refreshed whenever the page is shown.     |
         \*-------------------------------------------------*/
-        QObject::connect(mainTabs, &QTabWidget::currentChanged, home, [window, home, mainTabs](int index)
+        QObject::connect(mainTabs, &QTabWidget::currentChanged, home, [window, home, page, mainTabs](int index)
         {
-            if(mainTabs->widget(index) == home)
+            if(mainTabs->widget(index) == page)
             {
                 RefreshProfileChoices(window, home);
             }
@@ -702,7 +1066,10 @@ namespace
 
         profileTimer->start();
 
-        return home;
+        scroll->setWidget(home);
+        pageLayout->addWidget(scroll);
+
+        return page;
     }
 
     QWidget* CreateSupportPage(QTabWidget* mainTabs)

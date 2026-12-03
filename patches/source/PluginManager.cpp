@@ -23,6 +23,142 @@ static void PluginManagerDeviceListChangeCallback(void* this_ptr)
     this_obj->ResourceManagerCallback(0);
 }
 
+/*---------------------------------------------------------*\
+| Fault guard for plugin calls                              |
+|                                                           |
+| A plugin that faults inside a callback, an unload or a    |
+| widget creation must not take the whole application down. |
+| The call runs under SEH; a fault marks the plugin as       |
+| faulty and the next plugin calls for it are skipped.      |
+\*---------------------------------------------------------*/
+typedef void (*PluginGuardedCall)(void*);
+
+#ifdef _WIN32
+static int PluginRunGuarded(PluginGuardedCall call, void* arg)
+{
+    __try
+    {
+        call(arg);
+        return 0;
+    }
+    __except(EXCEPTION_EXECUTE_HANDLER)
+    {
+        return 1;
+    }
+}
+#else
+static int PluginRunGuarded(PluginGuardedCall call, void* arg)
+{
+    try
+    {
+        call(arg);
+        return 0;
+    }
+    catch(...)
+    {
+        return 1;
+    }
+}
+#endif
+
+static void PluginLoadThunk(void* arg)
+{
+    OpenRGBPluginEntry* entry = (OpenRGBPluginEntry*)arg;
+    entry->plugin->Load(entry->api);
+}
+
+static void PluginWidgetThunk(void* arg)
+{
+    OpenRGBPluginEntry* entry = (OpenRGBPluginEntry*)arg;
+    entry->widget = entry->plugin->GetWidget();
+}
+
+static void PluginTrayMenuThunk(void* arg)
+{
+    OpenRGBPluginEntry* entry = (OpenRGBPluginEntry*)arg;
+    entry->traymenu = entry->plugin->GetTrayMenu();
+}
+
+static void PluginUnloadThunk(void* arg)
+{
+    OpenRGBPluginEntry* entry = (OpenRGBPluginEntry*)arg;
+    entry->plugin->Unload();
+}
+
+static void PluginProfileAboutToLoadThunk(void* arg)
+{
+    OpenRGBPluginEntry* entry = (OpenRGBPluginEntry*)arg;
+    entry->plugin->OnProfileAboutToLoad();
+}
+
+struct PluginProfileLoadContext
+{
+    OpenRGBPluginInterface* plugin;
+    nlohmann::json          profile_data;
+};
+
+static void PluginProfileLoadThunk(void* arg)
+{
+    PluginProfileLoadContext* context = (PluginProfileLoadContext*)arg;
+    context->plugin->OnProfileLoad(context->profile_data);
+}
+
+struct PluginProfileSaveContext
+{
+    OpenRGBPluginInterface* plugin;
+    nlohmann::json          result;
+};
+
+static void PluginProfileSaveThunk(void* arg)
+{
+    PluginProfileSaveContext* context = (PluginProfileSaveContext*)arg;
+    context->result = context->plugin->OnProfileSave();
+}
+
+struct PluginUpdateContext
+{
+    OpenRGBPluginInterface* plugin;
+    unsigned int            update_reason;
+    int                     callback_kind;
+};
+
+static void PluginUpdateThunk(void* arg)
+{
+    PluginUpdateContext* context = (PluginUpdateContext*)arg;
+
+    switch(context->callback_kind)
+    {
+        case 0:
+            context->plugin->ProfileManagerUpdated(context->update_reason);
+            break;
+
+        case 1:
+            context->plugin->ResourceManagerUpdated(context->update_reason);
+            break;
+
+        default:
+            context->plugin->SettingsManagerUpdated(context->update_reason);
+            break;
+    }
+}
+
+/*---------------------------------------------------------*\
+| Run one plugin call and log a fault instead of crashing   |
+\*---------------------------------------------------------*/
+static bool PluginCallSucceeded(OpenRGBPluginEntry* entry, PluginGuardedCall call, void* arg, const char* what)
+{
+    if(PluginRunGuarded(call, arg) == 0)
+    {
+        return true;
+    }
+
+    entry->faulty = true;
+
+    MasterRGBPluginBridge::Log("PluginManager.cpp", __LINE__, 1, "[PluginManager] Plugin %s faulted during %s; disabled for this session", entry->info.Name.c_str(), what);
+
+    return false;
+}
+
 PluginManager::PluginManager()
 {
     AddPluginCallbackVal    = nullptr;
@@ -175,6 +311,7 @@ void PluginManager::AddPlugin(const filesystem::path& path, bool is_system)
     plugin_entry.enabled = false;
     plugin_entry.incompatible = true;
     plugin_entry.is_system = is_system;
+    plugin_entry.faulty = false;
     plugin_entry.api_version = 0;
 
     QObject* instance = plugin_entry.loader->instance();
@@ -364,16 +501,25 @@ void PluginManager::LoadPlugin(OpenRGBPluginEntry* plugin_entry)
 
                 try
                 {
-                    plugin->Load(plugin_entry->api);
-                    plugin_entry->widget = plugin->GetWidget();
-                    plugin_entry->traymenu = plugin->GetTrayMenu();
-
-                    if(AddPluginCallbackArg != nullptr && AddPluginCallbackVal != nullptr)
+                    if(PluginCallSucceeded(plugin_entry, PluginLoadThunk, plugin_entry, "Load"))
                     {
-                        AddPluginCallbackVal(AddPluginCallbackArg, plugin_entry);
-                    }
+                        PluginCallSucceeded(plugin_entry, PluginWidgetThunk, plugin_entry, "GetWidget");
+                        PluginCallSucceeded(plugin_entry, PluginTrayMenuThunk, plugin_entry, "GetTrayMenu");
 
-                    MasterRGBPluginBridge::Log("PluginManager.cpp", __LINE__, 3, "[PluginManager] Successfully loaded and initialized plugin: %s", plugin_entry->info.Name.c_str());
+                        if(!plugin_entry->faulty && AddPluginCallbackArg != nullptr && AddPluginCallbackVal != nullptr)
+                        {
+                            AddPluginCallbackVal(AddPluginCallbackArg, plugin_entry);
+                        }
+
+                        if(plugin_entry->faulty)
+                        {
+                            MasterRGBPluginBridge::Log("PluginManager.cpp", __LINE__, 1, "[PluginManager] Plugin %s failed to initialize and was isolated: %s", plugin_entry->info.Name.c_str(), plugin_entry->path.c_str());
+                        }
+                        else
+                        {
+                            MasterRGBPluginBridge::Log("PluginManager.cpp", __LINE__, 3, "[PluginManager] Successfully loaded and initialized plugin: %s", plugin_entry->info.Name.c_str());
+                        }
+                    }
                 }
                 catch(const std::exception& e)
                 {
@@ -402,11 +548,11 @@ void PluginManager::LoadPlugin(OpenRGBPluginEntry* plugin_entry)
 
 void PluginManager::UnloadPlugin(OpenRGBPluginEntry* plugin_entry)
 {
-    if(plugin_entry->plugin)
+    if(plugin_entry->plugin && !plugin_entry->faulty)
     {
         try
         {
-            plugin_entry->plugin->Unload();
+            PluginCallSucceeded(plugin_entry, PluginUnloadThunk, plugin_entry, "Unload");
         }
         catch(...) {}
     }
@@ -425,6 +571,17 @@ void PluginManager::UnloadPlugin(OpenRGBPluginEntry* plugin_entry)
     plugin_entry->widget = nullptr;
     plugin_entry->traymenu = nullptr;
     plugin_entry->plugin = nullptr;
+
+    /*-----------------------------------------------------*\
+    | A plugin that faulted left its state broken; keeping  |
+    | the DLL mapped until the process exits is safer than  |
+    | running its static destructors during shutdown.       |
+    \*-----------------------------------------------------*/
+    if(plugin_entry->faulty)
+    {
+        MasterRGBPluginBridge::Log("PluginManager.cpp", __LINE__, 2, "[PluginManager] Plugin %s kept loaded because it faulted", plugin_entry->path.c_str());
+        return;
+    }
 
     if(plugin_entry->loader->isLoaded())
     {
@@ -463,9 +620,9 @@ void PluginManager::OnProfileAboutToLoad()
 {
     for (auto& entry : ActivePlugins)
     {
-        if (entry.enabled && entry.loader->isLoaded() && entry.plugin)
+        if (entry.enabled && !entry.faulty && entry.loader->isLoaded() && entry.plugin)
         {
-            entry.plugin->OnProfileAboutToLoad();
+            PluginCallSucceeded(&entry, PluginProfileAboutToLoadThunk, &entry, "OnProfileAboutToLoad");
         }
     }
 }
@@ -474,11 +631,15 @@ void PluginManager::OnProfileLoad(nlohmann::json profile_data)
 {
     for (auto& entry : ActivePlugins)
     {
-        if (entry.enabled && entry.loader->isLoaded() && entry.plugin)
+        if (entry.enabled && !entry.faulty && entry.loader->isLoaded() && entry.plugin)
         {
             if (profile_data.contains(entry.info.Name))
             {
-                entry.plugin->OnProfileLoad(profile_data[entry.info.Name]);
+                PluginProfileLoadContext context;
+                context.plugin       = entry.plugin;
+                context.profile_data = profile_data[entry.info.Name];
+
+                PluginCallSucceeded(&entry, PluginProfileLoadThunk, &context, "OnProfileLoad");
             }
         }
     }
@@ -489,9 +650,15 @@ nlohmann::json PluginManager::OnProfileSave()
     nlohmann::json j;
     for (auto& entry : ActivePlugins)
     {
-        if (entry.enabled && entry.loader->isLoaded() && entry.plugin)
+        if (entry.enabled && !entry.faulty && entry.loader->isLoaded() && entry.plugin)
         {
-            j[entry.info.Name] = entry.plugin->OnProfileSave();
+            PluginProfileSaveContext context;
+            context.plugin = entry.plugin;
+
+            if(PluginCallSucceeded(&entry, PluginProfileSaveThunk, &context, "OnProfileSave"))
+            {
+                j[entry.info.Name] = context.result;
+            }
         }
     }
     return j;
@@ -501,9 +668,14 @@ void PluginManager::ProfileManagerCallback(unsigned int update_reason)
 {
     for (auto& entry : ActivePlugins)
     {
-        if (entry.enabled && entry.loader->isLoaded() && entry.plugin)
+        if (entry.enabled && !entry.faulty && entry.loader->isLoaded() && entry.plugin)
         {
-            entry.plugin->ProfileManagerUpdated(update_reason);
+            PluginUpdateContext context;
+            context.plugin        = entry.plugin;
+            context.update_reason = update_reason;
+            context.callback_kind = 0;
+
+            PluginCallSucceeded(&entry, PluginUpdateThunk, &context, "ProfileManagerUpdated");
         }
     }
 }
@@ -512,9 +684,14 @@ void PluginManager::ResourceManagerCallback(unsigned int update_reason)
 {
     for (auto& entry : ActivePlugins)
     {
-        if (entry.enabled && entry.loader->isLoaded() && entry.plugin)
+        if (entry.enabled && !entry.faulty && entry.loader->isLoaded() && entry.plugin)
         {
-            entry.plugin->ResourceManagerUpdated(update_reason);
+            PluginUpdateContext context;
+            context.plugin        = entry.plugin;
+            context.update_reason = update_reason;
+            context.callback_kind = 1;
+
+            PluginCallSucceeded(&entry, PluginUpdateThunk, &context, "ResourceManagerUpdated");
         }
     }
 }
@@ -523,9 +700,14 @@ void PluginManager::SettingsManagerCallback(unsigned int update_reason)
 {
     for (auto& entry : ActivePlugins)
     {
-        if (entry.enabled && entry.loader->isLoaded() && entry.plugin)
+        if (entry.enabled && !entry.faulty && entry.loader->isLoaded() && entry.plugin)
         {
-            entry.plugin->SettingsManagerUpdated(update_reason);
+            PluginUpdateContext context;
+            context.plugin        = entry.plugin;
+            context.update_reason = update_reason;
+            context.callback_kind = 2;
+
+            PluginCallSucceeded(&entry, PluginUpdateThunk, &context, "SettingsManagerUpdated");
         }
     }
 }

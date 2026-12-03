@@ -1,3 +1,11 @@
+# MasterRGB 0.4.6
+
+## O que mudou nesta versão
+
+- **Redesign da tela Inicial**: painel dividido com efeitos pré-programados à esquerda (Estático, Ciclo de cores, Arco-íris, Respiração, Flash e Desligar LEDs) e seletor de cor ao lado (amostras rápidas + seletor completo + botão Aplicar em todos os dispositivos).
+- **Aba Dispositivos preservada**: a personalização individual por dispositivo e o gerenciamento de perfis seguem na aba Dispositivos e nos cards da tela Inicial.
+- **Estabilidade do gerenciador de plugins**: melhorias de segurança no carregamento e descarregamento de plugins para evitar falhas de memória ao encerrar o aplicativo.
+
 # MasterRGB 0.4.5
 
 ## O que mudou nesta versão
