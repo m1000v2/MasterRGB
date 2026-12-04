@@ -7,6 +7,7 @@
 |   SPDX-License-Identifier: GPL-2.0-only                   |
 \*---------------------------------------------------------*/
 
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
@@ -67,7 +68,7 @@ int MasterRGBUpdate::Compare(const QString& a, const QString& b)
 
 void MasterRGBUpdate::Check(QObject* context,
                             const QString& currentVersion,
-                            std::function<void(bool, const QString&, const QString&, const QString&)> callback)
+                            std::function<void(bool, const QString&, const QString&, const QString&, const QString&)> callback)
 {
     QNetworkAccessManager* network = new QNetworkAccessManager(context);
 
@@ -88,7 +89,7 @@ void MasterRGBUpdate::Check(QObject* context,
 
         if(!error.isEmpty())
         {
-            callback(false, QString(), QString(), error);
+            callback(false, QString(), QString(), QString(), error);
             return;
         }
 
@@ -96,7 +97,7 @@ void MasterRGBUpdate::Check(QObject* context,
 
         if(!document.isObject())
         {
-            callback(false, QString(), QString(), "Resposta invalida do GitHub");
+            callback(false, QString(), QString(), QString(), "Resposta invalida do GitHub");
             return;
         }
 
@@ -108,10 +109,23 @@ void MasterRGBUpdate::Check(QObject* context,
 
         if(tag.isEmpty())
         {
-            callback(false, QString(), QString(), "Nenhuma versao publicada");
+            callback(false, QString(), QString(), QString(), "Nenhuma versao publicada");
             return;
         }
 
-        callback(true, tag, url, QString());
+        QString installerUrl;
+        const QJsonArray assets = release.value("assets").toArray();
+        for(const QJsonValue& assetValue : assets)
+        {
+            const QJsonObject asset = assetValue.toObject();
+            const QString name = asset.value("name").toString().trimmed();
+            if(name.endsWith(".exe", Qt::CaseInsensitive))
+            {
+                installerUrl = asset.value("browser_download_url").toString().trimmed();
+                break;
+            }
+        }
+
+        callback(true, tag, url, installerUrl, QString());
     });
 }

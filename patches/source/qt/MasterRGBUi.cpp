@@ -25,6 +25,11 @@
 #include <QJsonObject>
 #include <QDesktopServices>
 #include <QUrl>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QComboBox>
 #include <QSystemTrayIcon>
@@ -252,6 +257,8 @@ namespace
         }
     }
 
+    void DownloadAndInstall(QMainWindow* window, const QString& installerUrl, const QString& version);
+
     void RunUpdateCheck(QMainWindow* window, bool manual)
     {
         if(window == nullptr)
@@ -264,7 +271,7 @@ namespace
             ApplyUpdateNotice(window, "Verificando atualizações...");
         }
 
-        MasterRGBUpdate::Check(window, MASTERRGB_VERSION, [window, manual](bool ok, const QString& latest, const QString& url, const QString& error)
+        MasterRGBUpdate::Check(window, MASTERRGB_VERSION, [window, manual](bool ok, const QString& latest, const QString& url, const QString& installerUrl, const QString& error)
         {
             const QString notice = VersionNotice(ok, latest, url, error, manual);
 
@@ -283,10 +290,27 @@ namespace
 
             if(ok && MasterRGBUpdate::Compare(latest, MASTERRGB_VERSION) > 0)
             {
-                box.setInformativeText("Deseja abrir a pagina da nova versão?");
-                box.setStandardButtons(QMessageBox::Open | QMessageBox::Cancel);
+                box.setInformativeText("Deseja baixar e instalar a nova versão agora?");
 
-                if(box.exec() == QMessageBox::Open)
+                QPushButton* installBtn = box.addButton("Baixar e instalar", QMessageBox::ActionRole);
+                QPushButton* pageBtn = box.addButton("Abrir página no GitHub", QMessageBox::ActionRole);
+                box.addButton(QMessageBox::Close);
+
+                box.exec();
+
+                if(box.clickedButton() == installBtn)
+                {
+                    if(installerUrl.isEmpty())
+                    {
+                        ApplyUpdateNotice(window, "Não foi possível encontrar o instalador na release.");
+                        OpenWebUrl(url.isEmpty() ? SupportReleasesUrl() : url);
+                    }
+                    else
+                    {
+                        DownloadAndInstall(window, installerUrl, latest);
+                    }
+                }
+                else if(box.clickedButton() == pageBtn)
                 {
                     OpenWebUrl(url.isEmpty() ? SupportReleasesUrl() : url);
                 }
@@ -295,6 +319,53 @@ namespace
             {
                 box.exec();
             }
+        });
+    }
+
+    void DownloadAndInstall(QMainWindow* window, const QString& installerUrl, const QString& version)
+    {
+        QNetworkAccessManager* network = new QNetworkAccessManager(window);
+        QNetworkRequest request{QUrl(installerUrl)};
+
+        QString fileName = QString("MasterRGB-Setup-%1.exe").arg(version);
+        QString tempPath = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
+        QDir().mkpath(tempPath);
+        QString filePath = tempPath + QDir::separator() + fileName;
+
+        QFile* file = new QFile(filePath, window);
+        if(!file->open(QIODevice::WriteOnly))
+        {
+            ApplyUpdateNotice(window, QString("Não foi possível salvar o instalador em %1.").arg(filePath));
+            file->deleteLater();
+            network->deleteLater();
+            return;
+        }
+
+        ApplyUpdateNotice(window, "Baixando atualização...");
+
+        QNetworkReply* reply = network->get(request);
+
+        QObject::connect(reply, &QNetworkReply::readyRead, [file, reply]()
+        {
+            file->write(reply->readAll());
+        });
+
+        QObject::connect(reply, &QNetworkReply::finished, [reply, network, file, window, filePath]()
+        {
+            file->close();
+            file->deleteLater();
+            network->deleteLater();
+
+            if(reply->error() != QNetworkReply::NoError)
+            {
+                ApplyUpdateNotice(window, QString("Falha ao baixar o instalador: %1.").arg(reply->errorString()));
+                reply->deleteLater();
+                return;
+            }
+
+            ApplyUpdateNotice(window, "Download concluído. Iniciando instalação...");
+            QProcess::startDetached(filePath);
+            reply->deleteLater();
         });
     }
 

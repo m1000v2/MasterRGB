@@ -31,7 +31,7 @@ namespace MasterRGBUpdate
     \*-----------------------------------------------------*/
     void Check(QObject* context,
                const QString& currentVersion,
-               std::function<void(bool ok, const QString& latest, const QString& url, const QString& error)> callback);
+               std::function<void(bool ok, const QString& latest, const QString& url, const QString& installerUrl, const QString& error)> callback);
 }
 
 #endif

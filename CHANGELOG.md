@@ -1,3 +1,9 @@
+# MasterRGB 0.4.7
+
+## O que mudou nesta versão
+
+- **Atualização automática com download e instalação**: ao detectar versão nova, o MasterRGB baixa direto o instalador `.exe` da release mais recente no GitHub e o executa (a permissão do Windows/UAC ainda é pedida para gravar em `C:\Program Files\MasterRGB`). Antes, ele só abria a página de Releases no navegador.
+
 # MasterRGB 0.4.6
 
 ## O que mudou nesta versão
