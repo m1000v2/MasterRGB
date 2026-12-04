@@ -73,6 +73,16 @@ jobs:
             dist/MasterRGB-Setup-*.exe
             dist/SHA256SUMS.txt
 
+      - name: Remove existing release for this tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete "${{ github.ref_name }}" --yes --cleanup-tag=false
+          if ($LASTEXITCODE -ne 0) { Write-Host 'Nenhuma release existente para remover.' }
+          exit 0
+
       - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
