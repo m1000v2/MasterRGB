@@ -4,7 +4,7 @@ Controle de iluminação RGB para Windows, baseado no OpenRGB (GPL-2.0), com int
 
 ## Versão atual
 
-**0.3.0** — páginas Início, Apoiar e Sobre reescritas; tema aplicado ao vivo; instalador sem console; inicialização com o Windows pelo atalho da pasta Inicializar.
+**0.4.6** — tela Início redesenhada com efeitos pré-programados (Estático, Ciclo de cores, Arco-íris, Respiração, Flash, Desligar LEDs) e seletor de cor ao lado; aba Dispositivos mantida para personalização individual e perfis; gerenciador de plugins mais estável; instalador nativo.
 
 ## Conteúdo
 

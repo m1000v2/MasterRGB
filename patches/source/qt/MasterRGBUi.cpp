@@ -982,60 +982,13 @@ namespace
             profileStatus->clear();
         });
 
-        /*-------------------------------------------------*\
-        | Detected devices.                                 |
-        \*-------------------------------------------------*/
-        QLabel* countLabel = new QLabel("Detectando dispositivos...", home);
-        countLabel->setObjectName("MasterRGBHomeCount");
-
-        QGridLayout* grid = new QGridLayout();
-        grid->setHorizontalSpacing(12);
-        grid->setVerticalSpacing(12);
-
-        QWidget* gridHost = new QWidget(home);
-        gridHost->setObjectName("MasterRGBHomeGrid");
-        gridHost->setLayout(grid);
-        grid->setContentsMargins(0, 0, 0, 0);
-
-        layout->addWidget(countLabel);
-        layout->addWidget(gridHost);
-
         QLabel* updateStatus = MakeInfoLabel(QString(), "MasterRGBUpdateStatus", home);
         updateStatus->setVisible(false);
         layout->addWidget(updateStatus);
 
         layout->addStretch(1);
 
-        PopulateHome(window, home, mainTabs, deviceTabs, grid, countLabel);
         RefreshProfileChoices(window, home);
-
-        if(deviceTabs == nullptr || deviceTabs->count() <= 0)
-        {
-            QTimer* timer = new QTimer(home);
-            timer->setInterval(750);
-            timer->setProperty("ticks", 0);
-
-            QObject::connect(timer, &QTimer::timeout, home, [=]()
-            {
-                if(deviceTabs && deviceTabs->count() > 0)
-                {
-                    PopulateHome(window, home, mainTabs, deviceTabs, grid, countLabel);
-                    timer->stop();
-                    return;
-                }
-
-                const int ticks = timer->property("ticks").toInt() + 1;
-                timer->setProperty("ticks", ticks);
-
-                if(ticks > 26)
-                {
-                    countLabel->setText("Nenhum dispositivo detectado. Use Buscar dispositivos na barra inferior.");
-                    timer->stop();
-                }
-            });
-
-            timer->start();
-        }
 
         /*-------------------------------------------------*\
         | Profiles load after the dialog is built, so the   |
